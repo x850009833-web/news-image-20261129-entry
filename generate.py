@@ -1,330 +1,308 @@
 #!/usr/bin/env python3
-"""Render the news-image-20261129 entry: a one-page newspaper front page
-summing up Sunday 29 November 2026, drawn with PIL from verified facts only.
+"""Front page of THE WORLD for Sunday 29 November 2026.
 
-Layout (1024 x 1024, newsprint style), flowed top to bottom so nothing
-overlaps: masthead -> black date strip -> lead story (Spain votes) -> 2x2
-story grid -> two mini stories (Falklands ruling, Ukraine drones) -> black
-"also on Sunday" ticker. All text is set in DejaVu fonts present on the
-system; no external assets, no network. Output is deterministic: same
-bytes every run.
-
-Facts (each checked against >= 2 independent sources, 29 Nov 2026):
-- Spain: snap general election on Sunday 29 Nov; polls 09:00-20:00 CET;
-  38.7m eligible; 350 Congress seats, 176 for a majority; PP leads polls,
-  likely needs Vox. (Reuters, CNA, The Hindu, WION)
-- Taiwan: local elections Sat 28 Nov; KMT 11, DPP 10, independent 1 of 22
-  mayor/magistrate seats; DPP doubled from 5 in 2022; nuclear referendum
-  passed, 7,434,677 yes vs 4,557,768 no (62.0%), turnout 62.79%.
-  (Focus Taiwan/CNA, Channel News Asia, asdtw.org CEC data, Taiwan News)
-- Afghanistan: blast beside Shagi Middle School, Asadabad, Kunar, Sat 28
-  Nov ~10am; 10 killed, 110 wounded, mostly children; mining explosives
-  depot, officials blame negligence. (AP, Al Jazeera, Dawn, CNN)
-- Los Angeles: magnitude 5.0 quake Sat 28 Nov 09:30 PT, ~3.7 miles off
-  Manhattan Beach; 40+ aftershocks incl. 4.5; biggest since 2014 La Habra
-  5.1; no major damage or injuries; Delta jet aborted landing at LAX.
-  (USGS via CNN, The Times, NY Post, AP)
-- UK: DWP confirms deliberate cyberattack; pension/benefit portals taken
-  offline after suspicious activity Thu 26 Nov night; payments continue;
-  no evidence personal data compromised. (Reuters, Glasgow Times, CNA)
-- Falklands: ITLOS rules 18-3 on Sat 28 Nov, rejecting Argentina's bid to
-  halt the Sea Lion oil project; drilling not before Mar 2027.
-  (Reuters, CNN, UN News, Al Jazeera)
-- Ukraine: Russian drone attacks killed at least 10 civilians Sat 28 Nov,
-  seven in Nizhyn; Russia says it downed 1,246 Ukrainian drones overnight,
-  a near-record. (AP, CNA, Arab News)
-Ticker items: Netanyahu-Eisenkot unity talks (Manila Times, ANI);
-Macy's 100th parade steps off a day late (Manila Times, news roundup);
-Albania protest clashes (Qatar Tribune); 14 migrants die off the Canary
-Islands (dpa via Qatar Tribune) - last two are single-source chains.
+Draws a one-page newspaper summary of the day's world news with
+Pillow and the DejaVu fonts shipped on this machine. Run it and it
+writes entry.png beside itself. The output is deterministic: every
+run writes the same bytes.
 """
+
 import math
-import sys
+import os
+
 from PIL import Image, ImageDraw, ImageFont
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "entry.png")
+
 W, H = 1024, 1024
-PAPER = (250, 246, 236)   # newsprint off-white
-INK = (17, 17, 17)
-RED = (166, 28, 28)
-BLUE = (31, 58, 147)
-GOLD = (212, 175, 55)
-GREEN = (27, 120, 63)
-GREY = (120, 115, 100)
+PAPER = (253, 251, 244)
+INK = (18, 18, 18)
+RED = (172, 32, 32)
+NAVY = (26, 52, 102)
+GOLD = (214, 178, 60)
+DARK = (16, 22, 36)
+GREY = (96, 92, 84)
+ORANGE = (232, 126, 20)
 
+SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
 SERIF_B = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
-SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+MARGIN = 36
+RIGHT = W - MARGIN
 
 
-def font(path, size):
+def fnt(path, size):
     return ImageFont.truetype(path, size)
 
 
-def wrap(draw, text, fnt, max_w):
-    """Greedy word wrap returning a list of lines fitting max_w."""
+def wrap(d, text, font, max_w):
+    """Split text into lines that fit max_w pixels, word by word."""
+    words = text.split()
     lines, cur = [], ""
-    for word in text.split(" "):
+    for word in words:
         trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= max_w:
+        if d.textlength(trial, font=font) <= max_w or not cur:
             cur = trial
         else:
-            if cur:
-                lines.append(cur)
+            lines.append(cur)
             cur = word
     if cur:
         lines.append(cur)
     return lines
 
 
-def text_block(draw, x, y, lines, fnt, fill=INK, leading=None):
-    if leading is None:
-        leading = int(fnt.size * 1.25)
-    for ln in lines:
-        draw.text((x, y), ln, font=fnt, fill=fill)
+def para(d, lines, font, x, y, fill, leading):
+    """Draw lines from (x, y); return the y just below the block."""
+    for line in lines:
+        d.text((x, y), line, font=font, fill=fill)
         y += leading
     return y
 
 
-def rule(draw, x0, y, x1, width=2, fill=INK):
-    draw.line([(x0, y), (x1, y)], fill=fill, width=width)
+def hrule(d, y, weight, x0=MARGIN, x1=RIGHT, fill=INK):
+    d.rectangle([x0, y, x1, y + weight - 1], fill=fill)
+
+
+def spaced(d, text, font, cx, y, fill, gap=7):
+    """Draw text centred on cx with extra space between letters."""
+    widths = [d.textlength(ch, font=font) for ch in text]
+    total = sum(widths) + gap * (len(text) - 1)
+    x = cx - total / 2
+    for ch, w in zip(text, widths):
+        d.text((x, y), ch, font=font, fill=fill)
+        x += w + gap
 
 
 # ---------------------------------------------------------------- icons
-def icon_oil_drop(draw, cx, cy, s):
-    pts = [(cx, cy - s),
-           (cx + int(0.62 * s), cy - int(0.05 * s)),
-           (cx + int(0.55 * s), cy + int(0.45 * s)),
-           (cx - int(0.55 * s), cy + int(0.45 * s)),
-           (cx - int(0.62 * s), cy - int(0.05 * s))]
-    draw.polygon(pts, fill=(20, 20, 20))
-    draw.ellipse([cx - int(0.55 * s), cy + int(0.1 * s),
-                  cx + int(0.55 * s), cy + int(0.62 * s)], fill=(20, 20, 20))
-    draw.polygon([(cx, cy - s), (cx + int(0.28 * s), cy - int(0.35 * s)),
-                  (cx, cy - int(0.05 * s)), (cx - int(0.28 * s), cy - int(0.35 * s))],
-                 fill=(230, 120, 20))
+# Each icon draws inside a square whose top-left is (x, y) and whose
+# side is s. They are simple line-and-shape pictograms, no images.
+
+def icon_globe(d, x, y, s, fill=NAVY):
+    cx, cy, r = x + s / 2, y + s / 2, s / 2 - 1
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=fill, width=3)
+    d.ellipse([cx - r * 0.42, cy - r, cx + r * 0.42, cy + r],
+              outline=fill, width=2)
+    d.line([cx - r, cy, cx + r, cy], fill=fill, width=2)
+    d.arc([cx - r, cy - r * 0.45, cx + r, cy + r * 0.45],
+          0, 360, fill=fill, width=2)
 
 
-def icon_drone(draw, cx, cy, s):
-    arm = (90, 90, 90)
-    for dx, dy in [(-1, -1), (1, -1), (-1, 1), (1, 1)]:
-        ex, ey = cx + dx * int(0.8 * s), cy + dy * int(0.45 * s)
-        draw.line([(cx, cy), (ex, ey)], fill=arm, width=7)
-        draw.ellipse([ex - int(0.34 * s), ey - 6, ex + int(0.34 * s), ey + 6],
-                     fill=(60, 60, 60))
-    draw.rounded_rectangle([cx - int(0.42 * s), cy - int(0.26 * s),
-                            cx + int(0.42 * s), cy + int(0.26 * s)],
-                           radius=10, fill=(30, 30, 30))
-    draw.ellipse([cx - int(0.15 * s), cy - int(0.1 * s),
-                  cx + int(0.15 * s), cy + int(0.1 * s)], fill=(180, 40, 40))
+def icon_ballot(d, x0, y0, x1, y1):
+    """A ballot box with a paper sticking out of its slot."""
+    paper = [(x0 + 72, y0 + 14), (x0 + 142, y0 - 2),
+             (x0 + 160, y0 + 52), (x0 + 90, y0 + 66)]
+    d.polygon(paper, fill=(255, 255, 255), outline=INK)
+    d.line([(x0 + 100, y0 + 34), (x0 + 112, y0 + 46), (x0 + 136, y0 + 18)],
+           fill=RED, width=4, joint="curve")
+    d.rounded_rectangle([x0, y0 + 58, x1, y1], radius=16,
+                        fill=NAVY, outline=INK, width=3)
+    d.rectangle([x0 + 38, y0 + 70, x1 - 38, y0 + 80], fill=(8, 16, 40))
+    d.line([(x0 + 48, y0 + 150), (x0 + 92, y0 + 196), (x0 + 178, y0 + 92)],
+           fill=(255, 255, 255), width=14, joint="curve")
 
 
-def icon_ballot(draw, cx, cy, s):
-    draw.polygon([(cx - int(0.35 * s), cy - int(0.95 * s)),
-                  (cx + int(0.15 * s), cy - int(0.95 * s)),
-                  (cx + int(0.45 * s), cy - int(0.45 * s)),
-                  (cx - int(0.05 * s), cy - int(0.45 * s))], fill=(250, 250, 250),
-                 outline=INK, width=3)
-    draw.line([(cx - int(0.55 * s), cy - int(0.45 * s)),
-               (cx + int(0.55 * s), cy - int(0.45 * s))], fill=INK, width=6)
-    draw.rounded_rectangle([cx - int(0.62 * s), cy - int(0.45 * s),
-                            cx + int(0.62 * s), cy + int(0.6 * s)],
-                           radius=8, fill=BLUE, outline=(20, 40, 110), width=3)
-    draw.line([(cx - int(0.35 * s), cy + int(0.05 * s)),
-               (cx - int(0.1 * s), cy + int(0.3 * s)),
-               (cx + int(0.4 * s), cy - int(0.25 * s))],
-              fill=(255, 255, 255), width=7)
+def icon_atom(d, x, y, s):
+    cx, cy, r = x + s / 2, y + s / 2, s / 2 - 1
+    d.ellipse([cx - r, cy - r * 0.38, cx + r, cy + r * 0.38],
+              outline=NAVY, width=2)
+    d.ellipse([cx - r * 0.38, cy - r, cx + r * 0.38, cy + r],
+              outline=NAVY, width=2)
+    d.ellipse([cx - 3.5, cy - 3.5, cx + 3.5, cy + 3.5], fill=RED)
 
 
-def icon_atom(draw, cx, cy, s):
-    # nucleus + three elliptical orbits (nuclear power)
-    for ang in (0, 60, 120):
-        a = math.radians(ang)
-        rx, ry = int(0.95 * s), int(0.38 * s)
-        pts = []
-        for t in range(0, 361, 6):
-            th = math.radians(t)
-            x = rx * math.cos(th)
-            y = ry * math.sin(th)
-            px = cx + int(x * math.cos(a) - y * math.sin(a))
-            py = cy + int(x * math.sin(a) + y * math.cos(a))
-            pts.append((px, py))
-        draw.line(pts, fill=BLUE, width=4)
-    draw.ellipse([cx - int(0.2 * s), cy - int(0.2 * s),
-                  cx + int(0.2 * s), cy + int(0.2 * s)], fill=RED)
-
-
-def icon_blast(draw, cx, cy, s):
-    # starburst (explosion)
+def icon_burst(d, x, y, s):
+    cx, cy, r = x + s / 2, y + s / 2, s / 2 - 1
     pts = []
-    for i in range(16):
-        a = math.radians(i * 22.5 - 90)
-        r = s if i % 2 == 0 else int(0.45 * s)
-        pts.append((cx + int(r * math.cos(a)), cy + int(r * math.sin(a))))
-    draw.polygon(pts, fill=(230, 120, 20), outline=(150, 60, 10))
-    draw.ellipse([cx - int(0.3 * s), cy - int(0.3 * s),
-                  cx + int(0.3 * s), cy + int(0.3 * s)], fill=(60, 60, 60))
+    spikes = 10
+    for i in range(spikes * 2):
+        ang = math.pi * i / spikes
+        rr = r if i % 2 == 0 else r * 0.42
+        pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
+    d.polygon(pts, fill=ORANGE, outline=INK)
+    d.ellipse([cx - r * 0.32, cy - r * 0.32, cx + r * 0.32, cy + r * 0.32],
+              fill=INK)
 
 
-def icon_crack(draw, cx, cy, s):
-    # zigzag ground crack (earthquake)
-    pts = [(cx - s, cy - int(0.7 * s)), (cx - int(0.4 * s), cy - int(0.2 * s)),
-           (cx - int(0.7 * s), cy + int(0.2 * s)), (cx - int(0.1 * s), cy + int(0.5 * s)),
-           (cx + int(0.3 * s), cy - int(0.1 * s)), (cx + int(0.1 * s), cy + int(0.3 * s)),
-           (cx + int(0.6 * s), cy + int(0.7 * s)), (cx + s, cy + int(0.3 * s))]
-    draw.line(pts, fill=INK, width=7, joint="curve")
-    draw.line([(cx - s, cy + int(0.9 * s)), (cx + s, cy + int(0.9 * s))],
-              fill=GREY, width=4)
+def icon_seismo(d, x, y, s):
+    pts = [(x, y + s * 0.55), (x + s * 0.18, y + s * 0.55),
+           (x + s * 0.30, y + s * 0.12), (x + s * 0.42, y + s * 0.88),
+           (x + s * 0.54, y + s * 0.30), (x + s * 0.66, y + s * 0.70),
+           (x + s * 0.78, y + s * 0.55), (x + s, y + s * 0.55)]
+    d.line(pts, fill=INK, width=2, joint="curve")
+    d.line([x, y + s - 2, x + s, y + s - 2], fill=GREY, width=2)
 
 
-def icon_shield(draw, cx, cy, s):
-    # shield with check (cyber defence)
-    pts = [(cx, cy - s),
-           (cx + int(0.75 * s), cy - int(0.6 * s)),
-           (cx + int(0.75 * s), cy + int(0.1 * s)),
-           (cx, cy + int(0.85 * s)),
-           (cx - int(0.75 * s), cy + int(0.1 * s)),
-           (cx - int(0.75 * s), cy - int(0.6 * s))]
-    draw.polygon(pts, fill=BLUE, outline=(20, 40, 110))
-    draw.line([(cx - int(0.35 * s), cy),
-               (cx - int(0.1 * s), cy + int(0.28 * s)),
-               (cx + int(0.4 * s), cy - int(0.3 * s))],
-              fill=(255, 255, 255), width=7)
+def icon_shield(d, x, y, s):
+    pts = [(x + s * 0.5, y), (x + s, y + s * 0.18),
+           (x + s, y + s * 0.55), (x + s * 0.5, y + s),
+           (x, y + s * 0.55), (x, y + s * 0.18)]
+    d.polygon(pts, fill=NAVY, outline=INK)
+    d.line([(x + s * 0.28, y + s * 0.52), (x + s * 0.44, y + s * 0.68),
+            (x + s * 0.74, y + s * 0.34)],
+           fill=(255, 255, 255), width=3, joint="curve")
 
 
-# ---------------------------------------------------------------- page
-def story_cell(draw, x, y, w, kick, head, deck, icon, f_kick, f_h, f_b):
-    """Draw one grid story; return its height."""
-    d = draw
-    d.text((x, y), kick, font=f_kick, fill=RED)
-    tw = w - 132
-    hl = wrap(d, head, f_h, tw)
-    y2 = text_block(d, x, y + 30, hl, f_h, leading=32)
-    bl = wrap(d, deck, f_b, tw)
-    y3 = text_block(d, x, y2 + 6, bl, f_b, leading=23)
-    icon(d, x + w - 64, y + 78, 46)
-    return max(y3, y + 30 + len(hl) * 32 + 6 + len(bl) * 23, y + 150) - y
+def icon_drop(d, x, y, s):
+    cx = x + s / 2
+    d.polygon([(cx, y), (cx - s * 0.36, y + s * 0.42),
+               (cx + s * 0.36, y + s * 0.42)], fill=INK)
+    d.ellipse([x + s * 0.08, y + s * 0.34, x + s * 0.92, y + s * 0.98],
+              fill=INK)
+    d.polygon([(cx, y + s * 0.22), (cx - s * 0.18, y + s * 0.5),
+               (cx + s * 0.18, y + s * 0.5)], fill=ORANGE)
+    d.ellipse([x + s * 0.30, y + s * 0.48, x + s * 0.70, y + s * 0.82],
+              fill=ORANGE)
 
 
-def main():
+def icon_drone(d, x, y, s):
+    cx, cy = x + s / 2, y + s / 2
+    d.line([x, y + s * 0.22, x + s, y + s * 0.78], fill=INK, width=3)
+    d.line([x, y + s * 0.78, x + s, y + s * 0.22], fill=INK, width=3)
+    for dx, dy in [(0, s * 0.22), (s, s * 0.78), (0, s * 0.78), (s, s * 0.22)]:
+        d.ellipse([x + dx - s * 0.20, y + dy - 3,
+                   x + dx + s * 0.20, y + dy + 3],
+                  fill=GREY, outline=INK)
+    d.ellipse([cx - s * 0.20, cy - s * 0.13, cx + s * 0.20, cy + s * 0.13],
+              fill=INK)
+    d.ellipse([cx - 3, cy - 3, cx + 3, cy + 3], fill=RED)
+
+
+# ---------------------------------------------------------------- layout
+
+def story(d, x, col_w, y, kicker, headline, deck, icon):
+    """One secondary story: kicker with icon, headline, deck.
+
+    Returns the y just below the deck.
+    """
+    kf = fnt(SANS_B, 17)
+    hf = fnt(SERIF_B, 29)
+    df = fnt(SANS, 19)
+    icon(d, x, y - 1, 22)
+    d.text((x + 30, y), kicker, font=kf, fill=RED)
+    y += 30
+    y = para(d, wrap(d, headline, hf, col_w), hf, x, y, INK, 34)
+    y += 6
+    y = para(d, wrap(d, deck, df, col_w), df, x, y, (48, 48, 48), 24)
+    return y
+
+
+def build():
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
 
-    # --- masthead
-    f_mast = font(SERIF_B, 96)
+    # ---- masthead: globe beside the title, tagline below it
     title = "THE WORLD"
-    tw = d.textlength(title, font=f_mast)
-    d.text(((W - tw) / 2, 6), title, font=f_mast, fill=INK)
-    f_tag = font(SANS_B, 24)
-    tag = "O N E   D A Y   ·   O N E   P A G E"
-    tw = d.textlength(tag, font=f_tag)
-    d.text(((W - tw) / 2, 112), tag, font=f_tag, fill=RED)
-    rule(d, 24, 148, W - 24, 3)
+    tf = fnt(SERIF_B, 84)
+    title_w = d.textlength(title, font=tf)
+    group_w = 48 + 18 + title_w
+    gx = (W - group_w) / 2
+    icon_globe(d, gx, 62, 48)
+    d.text((gx + 66, 58), title, font=tf, fill=INK)
+    spaced(d, "ONE DAY \u00b7 ONE PAGE", fnt(SANS_B, 18), W / 2, 140, RED)
+    hrule(d, 166, 3)
 
-    # --- date strip
-    d.rectangle([0, 156, W, 204], fill=INK)
-    f_date = font(SANS_B, 30)
-    d.text((24, 164), "SUNDAY, 29 NOVEMBER 2026", font=f_date, fill=(255, 255, 255))
-    f_right = font(SANS_B, 22)
-    rt = "THE DAY IN FULL"
-    d.text((W - 24 - d.textlength(rt, font=f_right), 170), rt,
-           font=f_right, fill=GOLD)
+    # ---- date line
+    df = fnt(SANS_B, 23)
+    d.text((MARGIN, 180), "SUNDAY, 29 NOVEMBER 2026", font=df, fill=INK)
+    tag = "THE DAY IN FULL"
+    d.text((RIGHT - d.textlength(tag, font=df), 180), tag,
+           font=df, fill=RED)
+    hrule(d, 214, 1)
 
-    y = 222
-    f_kick = font(SANS_B, 21)
-
-    # --- lead story: Spain votes
-    d.text((24, y), "SPAIN  ·  MADRID", font=f_kick, fill=RED)
-    f_lead = font(SERIF_B, 40)
-    lead_head = "Spain votes today in snap election that could end Sánchez rule"
-    hl = wrap(d, lead_head, f_lead, 720)
-    y = text_block(d, 24, y + 30, hl, f_lead, leading=48)
-    f_deck = font(SANS, 20)
-    lead_deck = ("38.7 million voters pick 350 MPs; the PP leads the polls but needs "
-                 "Vox for the 176-seat majority. First results tonight.")
-    y = text_block(d, 24, y + 8, wrap(d, lead_deck, f_deck, 740), f_deck, leading=26)
-    icon_ballot(d, 898, 296, 76)
-    y += 14
-    rule(d, 24, y, W - 24, 3)
-    y += 16
-
-    # --- 2x2 story grid
-    f_h = font(SERIF_B, 27)
-    f_b = font(SANS, 18)
-    stories = [
-        ("TAIWAN  ·  TAIPEI", "Taiwan votes yes to nuclear power",
-         "DPP doubles to 10, KMT keeps 11; nuclear vote passes 62%.",
-         icon_atom),
-        ("AFGHANISTAN  ·  ASADABAD", "Blast beside Afghan school kills 10",
-         "10 killed, 110 wounded, mostly children; a mining depot blast.",
-         icon_blast),
-        ("UNITED STATES  ·  LOS ANGELES", "LA's biggest quake since 2014",
-         "Magnitude 5.0 off Manhattan Beach; 40+ aftershocks, no major "
-         "damage.",
-         icon_crack),
-        ("UNITED KINGDOM  ·  LONDON", "UK pensions hit by cyberattack",
-         "DWP portals offline after Thursday's breach; payments continue.",
-         icon_shield),
-    ]
-    cw = 488
-    for row in range(2):
-        hs = []
-        for col in range(2):
-            i = row * 2 + col
-            kick, head, deck, icon = stories[i]
-            x = 24 + col * cw
-            hs.append(story_cell(d, x, y, cw, kick, head, deck, icon,
-                                 f_kick, f_h, f_b))
-        d.line([(24 + cw - 12, y + 4), (24 + cw - 12, y + max(hs) - 8)],
-               fill=GREY, width=1)
-        y += max(hs) + 10
-        if row == 0:
-            rule(d, 24, y, W - 24, 1, GREY)
-            y += 12
-
-    # --- mini stories: Falklands ruling + Ukraine drones
-    rule(d, 24, y, W - 24, 3)
+    # ---- lead story: Spain votes
+    y = 232
+    d.text((MARGIN, y), "SPAIN \u00b7 MADRID", font=fnt(SANS_B, 21), fill=RED)
+    y += 32
+    hf = fnt(SERIF_B, 46)
+    lead_head = "Spain votes in snap poll that could put the far right in government"
+    y = para(d, wrap(d, lead_head, hf, 620), hf, MARGIN, y, INK, 54)
     y += 12
-    f_mh = font(SERIF_B, 23)
-    f_mb = font(SANS, 17)
-    minis = [
-        ("ARGENTINA  ·  THE HAGUE", "Falklands oil drilling approved",
-         "ITLOS votes 18–3 against Argentina's bid to halt the Sea Lion "
-         "project.", icon_oil_drop),
-        ("UKRAINE  ·  KYIV", "Drone war kills 10 in Ukraine",
-         "Russia says it downed 1,246 Ukrainian drones overnight, a "
-         "near-record.", icon_drone),
-    ]
-    mh = 0
-    for i, (kick, head, deck, icon) in enumerate(minis):
-        x = 24 + i * 500
-        d.text((x, y), kick, font=f_kick, fill=RED)
-        d.text((x, y + 30), head, font=f_mh, fill=INK)
-        y2 = text_block(d, x, y + 62,
-                        wrap(d, deck, f_mb, 400), f_mb, leading=21)
-        icon(d, x + 448, y + 52, 40)
-        mh = max(mh, y2 - y)
-        if i == 0:
-            d.line([(x + 488, y + 4), (x + 488, y + 108)], fill=GREY, width=1)
-    y += mh + 12
+    sf = fnt(SERIF, 23)
+    lead_deck = ("38.7 million voters pick 350 MPs; the PP leads but needs "
+                 "Vox for 176 seats.")
+    y = para(d, wrap(d, lead_deck, sf, 620), sf, MARGIN, y, (48, 48, 48), 30)
+    icon_ballot(d, 690, 244, 950, 500)
+    y += 16
+    hrule(d, y, 2)
+    y += 18
 
-    # --- ticker (black band to the bottom edge)
-    print("y before ticker:", y, "page height:", H)
-    d.rectangle([0, y, W, H], fill=INK)
-    f_tick = font(SANS_B, 20)
-    d.text((24, y + 10), "ALSO ON SUNDAY:", font=f_tick, fill=GOLD)
-    f_t = font(SANS, 18)
-    tick = ("Netanyahu and Eisenkot open unity talks in Israel  ·  "
-            "Macy's 100th parade steps off a day late after the storm  ·  "
-            "Thousands clash with police at Albania protest  ·  "
-            "14 migrants die reaching the Canary Islands")
-    text_block(d, 24, y + 36, wrap(d, tick, f_t, W - 48), f_t,
-               fill=(255, 255, 255), leading=22)
-    print("final content bottom:", y, "page height:", H)
-    return img
+    # ---- row two: three stories
+    cols = [MARGIN, 359, 682]
+    col_w = 305
+    row2 = [
+        ("TAIWAN \u00b7 TAIPEI",
+         "Taiwan votes yes to nuclear power",
+         "Referendum backs restarting reactors as voters pick local "
+         "leaders; the KMT holds Taipei.",
+         icon_atom),
+        ("AFGHANISTAN \u00b7 KUNAR",
+         "Blast at Afghan school kills 10",
+         "About 100 wounded, mostly children, in a blast beside a "
+         "school in Kunar province.",
+         icon_burst),
+        ("USA \u00b7 LOS ANGELES",
+         "5.0 quake rattles Los Angeles",
+         "Strongest tremor since 2014; flights diverted, dozens of "
+         "aftershocks, no major damage.",
+         icon_seismo),
+    ]
+    bottoms = []
+    for (x, (kicker, head, deck, icon)) in zip(cols, row2):
+        bottoms.append(story(d, x, col_w, y, kicker, head, deck, icon))
+    for gx in (350, 673):
+        d.line([gx, y + 4, gx, max(bottoms) - 4], fill=(200, 196, 186), width=1)
+    hrule(d, max(bottoms) + 16, 2)
+
+    # ---- row three: three stories
+    row3 = [
+        ("UNITED KINGDOM \u00b7 LONDON",
+         "UK pensions hit by cyberattack",
+         "The welfare department confirms a breach; services disrupted "
+         "but payments continue.",
+         icon_shield),
+        ("ARGENTINA \u00b7 FALKLANDS",
+         "Falklands oil drilling gets go-ahead",
+         "The tribunal rejects Argentina's bid to halt the Sea Lion oil "
+         "project off the islands.",
+         icon_drop),
+        ("UKRAINE \u00b7 KYIV",
+         "Russia says it downed 1,246 drones",
+         "Near-record nightly toll as both sides strike energy sites; "
+         "Kyiv curbs damage reports.",
+         icon_drone),
+    ]
+    y = max(bottoms) + 34
+    bottoms = []
+    for (x, (kicker, head, deck, icon)) in zip(cols, row3):
+        bottoms.append(story(d, x, col_w, y, kicker, head, deck, icon))
+    for gx in (350, 673):
+        d.line([gx, y + 4, gx, max(bottoms) - 4], fill=(200, 196, 186), width=1)
+
+    # ---- bottom ticker: the rest of the day in one dark strip
+    bar_y = max(bottoms) + 18
+    d.rectangle([0, bar_y, W, bar_y + 58], fill=DARK)
+    tick = ("ALSO ON SUNDAY: Netanyahu and Eisenkot open unity talks "
+            "\u00b7 Macy's 100th parade, a day late \u00b7 Albania protest "
+            "clashes with police \u00b7 14 migrants die off the Canary Islands")
+    tf = fnt(SANS, 18)
+    lines = wrap(d, tick, tf, RIGHT - MARGIN)
+    label = "ALSO ON SUNDAY: "
+    ty = bar_y + 8
+    for i, line in enumerate(lines[:2]):
+        if i == 0 and line.startswith(label):
+            d.text((MARGIN, ty), label, font=fnt(SANS_B, 18), fill=GOLD)
+            lx = MARGIN + d.textlength(label, font=fnt(SANS_B, 18))
+            d.text((lx, ty), line[len(label):], font=tf, fill=(255, 255, 255))
+        else:
+            d.text((MARGIN, ty), line, font=tf, fill=(255, 255, 255))
+        ty += 24
+
+    img.save(OUT, "PNG")
+    return OUT
 
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else "entry.png"
-    im = main()
-    im.save(out, "PNG", optimize=True)
-    print(out, im.size)
+    print(build())
